@@ -94,7 +94,7 @@ The application splits the prepared data into training and testing partitions us
 - `max_features=3`
 - `max_depth=6`
 
-The current application trains the model when the Streamlit script runs. It does not save a serialized model to disk.
+The application loads the saved `RandomForestRegressor` from `random_forest_calories_model.pkl` at startup and predicts again whenever a sidebar slider or gender option changes.
 
 ### 5. Analytics and Presentation Layer
 
@@ -217,7 +217,7 @@ The application selects records in a prediction window from `prediction - 10` to
 
 ### Streamlit Rerun Behavior
 
-Streamlit reruns the script when a widget value changes. As a result, the datasets are reloaded and the random forest is retrained for each interaction. This keeps the implementation simple, but caching or model persistence would improve responsiveness for larger datasets.
+Streamlit reruns the script when a widget value changes. The datasets and saved model are loaded from the project directory; the model is not retrained during each interaction.
 
 ---
 

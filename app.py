@@ -8,13 +8,48 @@ from sklearn.metrics import mean_squared_error
 from sklearn.linear_model import LinearRegression
 from sklearn.ensemble import RandomForestRegressor
 from sklearn import metrics
-import time
+import joblib
+from pathlib import Path
 
 import warnings
 warnings.filterwarnings('ignore')
 
-st.write("## Personal Fitness Tracker")
-#st.image("", use_column_width=True)
+st.set_page_config(
+    page_title="Personal Fitness Tracker",
+    page_icon=":runner:",
+    layout="wide",
+)
+
+st.markdown(
+    """
+    <style>
+    [data-testid="stAppViewContainer"] > .main {
+        min-height: 100vh;
+    }
+    .block-container {
+        padding-top: 1.5rem;
+        padding-bottom: 0.5rem;
+        max-width: 96%;
+    }
+    [data-testid="stSidebar"] {
+        min-width: 250px;
+        max-width: 250px;
+        overflow-y: auto;
+    }
+    h1, h2, h3 {
+        line-height: 1.25 !important;
+        margin-top: 0.25rem !important;
+        margin-bottom: 0.25rem !important;
+    }
+    [data-testid="stMarkdownContainer"] p {
+        margin-bottom: 0.25rem;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+st.title("Personal Fitness Tracker")
 st.write("In this WebApp you will be able to observe your predicted calories burned in your body. Pass your parameters such as `Age`, `Gender`, `BMI`, etc., into this WebApp and then you will see the predicted value of kilocalories burned.")
 
 st.sidebar.header("User Input Parameters: ")
@@ -44,77 +79,73 @@ def user_input_features():
 
 df = user_input_features()
 
-st.write("---")
-st.header("Your Parameters: ")
-latest_iteration = st.empty()
-bar = st.progress(0)
-for i in range(100):
-    bar.progress(i + 1)
-    time.sleep(0.01)
-st.write(df)
-
 # Load and preprocess data
-calories = pd.read_csv("calories.csv")
-exercise = pd.read_csv("exercise.csv")
+BASE_DIR = Path(__file__).resolve().parent
+MODEL_PATH = BASE_DIR / "random_forest_calories_model.pkl"
+
+calories = pd.read_csv(BASE_DIR / "calories.csv")
+exercise = pd.read_csv(BASE_DIR / "exercise.csv")
 
 exercise_df = exercise.merge(calories, on="User_ID")
 exercise_df.drop(columns="User_ID", inplace=True)
 
-exercise_train_data, exercise_test_data = train_test_split(exercise_df, test_size=0.2, random_state=1)
+@st.cache_resource
+def load_saved_model():
+    try:
+        return joblib.load(MODEL_PATH)
+    except (TypeError, ValueError, EOFError):
+        return None
 
-# Add BMI column to both training and test sets
-for data in [exercise_train_data, exercise_test_data]:
-    data["BMI"] = data["Weight"] / ((data["Height"] / 100) ** 2)
-    data["BMI"] = round(data["BMI"], 2)
 
-# Prepare the training and testing sets
-exercise_train_data = exercise_train_data[["Gender", "Age", "BMI", "Duration", "Heart_Rate", "Body_Temp", "Calories"]]
-exercise_test_data = exercise_test_data[["Gender", "Age", "BMI", "Duration", "Heart_Rate", "Body_Temp", "Calories"]]
-exercise_train_data = pd.get_dummies(exercise_train_data, drop_first=True)
-exercise_test_data = pd.get_dummies(exercise_test_data, drop_first=True)
+random_reg = load_saved_model()
 
-# Separate features and labels
-X_train = exercise_train_data.drop("Calories", axis=1)
-y_train = exercise_train_data["Calories"]
+if random_reg is None:
+    exercise_train_data, exercise_test_data = train_test_split(
+        exercise_df,
+        test_size=0.2,
+        random_state=1,
+    )
 
-X_test = exercise_test_data.drop("Calories", axis=1)
-y_test = exercise_test_data["Calories"]
+    for data in [exercise_train_data, exercise_test_data]:
+        data["BMI"] = data["Weight"] / ((data["Height"] / 100) ** 2)
+        data["BMI"] = data["BMI"].round(2)
 
-# Train the model
-random_reg = RandomForestRegressor(n_estimators=1000, max_features=3, max_depth=6)
-random_reg.fit(X_train, y_train)
+    training_columns = [
+        "Gender",
+        "Age",
+        "BMI",
+        "Duration",
+        "Heart_Rate",
+        "Body_Temp",
+        "Calories",
+    ]
+    exercise_train_data = pd.get_dummies(
+        exercise_train_data[training_columns],
+        drop_first=True,
+    )
 
-# Align prediction data columns with training data
-df = df.reindex(columns=X_train.columns, fill_value=0)
+    X_train = exercise_train_data.drop("Calories", axis=1)
+    y_train = exercise_train_data["Calories"]
+
+    random_reg = RandomForestRegressor(
+        n_estimators=1000,
+        max_features=3,
+        max_depth=6,
+    )
+    random_reg.fit(X_train, y_train)
+    joblib.dump(random_reg, MODEL_PATH)
+
+feature_columns = list(random_reg.feature_names_in_)
+
+# Align prediction data columns with the model's training columns
+df = df.reindex(columns=feature_columns, fill_value=0)
 
 # Make prediction
 prediction = random_reg.predict(df)
 
-st.write("---")
-st.header("Prediction: ")
-latest_iteration = st.empty()
-bar = st.progress(0)
-for i in range(100):
-    bar.progress(i + 1)
-    time.sleep(0.01)
-
-st.write(f"{round(prediction[0], 2)} **kilocalories**")
-
-st.write("---")
-st.header("Similar Results: ")
-latest_iteration = st.empty()
-bar = st.progress(0)
-for i in range(100):
-    bar.progress(i + 1)
-    time.sleep(0.01)
-
 # Find similar results based on predicted calories
 calorie_range = [prediction[0] - 10, prediction[0] + 10]
 similar_data = exercise_df[(exercise_df["Calories"] >= calorie_range[0]) & (exercise_df["Calories"] <= calorie_range[1])]
-st.write(similar_data.sample(5))
-
-st.write("---")
-st.header("General Information: ")
 
 # Boolean logic for age, duration, etc., compared to the user's input
 boolean_age = (exercise_df["Age"] < df["Age"].values[0]).tolist()
@@ -122,7 +153,35 @@ boolean_duration = (exercise_df["Duration"] < df["Duration"].values[0]).tolist()
 boolean_body_temp = (exercise_df["Body_Temp"] < df["Body_Temp"].values[0]).tolist()
 boolean_heart_rate = (exercise_df["Heart_Rate"] < df["Heart_Rate"].values[0]).tolist()
 
-st.write("You are older than", round(sum(boolean_age) / len(boolean_age), 2) * 100, "% of other people.")
-st.write("Your exercise duration is higher than", round(sum(boolean_duration) / len(boolean_duration), 2) * 100, "% of other people.")
-st.write("You have a higher heart rate than", round(sum(boolean_heart_rate) / len(boolean_heart_rate), 2) * 100, "% of other people during exercise.")
-st.write("You have a higher body temperature than", round(sum(boolean_body_temp) / len(boolean_body_temp), 2) * 100, "% of other people during exercise.")
+age_percent = round(sum(boolean_age) / len(boolean_age) * 100)
+duration_percent = round(sum(boolean_duration) / len(boolean_duration) * 100)
+heart_rate_percent = round(sum(boolean_heart_rate) / len(boolean_heart_rate) * 100)
+body_temp_percent = round(sum(boolean_body_temp) / len(boolean_body_temp) * 100)
+
+top_left, top_center, top_right = st.columns([1.15, 0.75, 1.1], gap="medium")
+
+with top_left:
+    st.subheader("Your Parameters")
+    st.dataframe(df, width="stretch", hide_index=True, height=75)
+
+with top_center:
+    st.subheader("Prediction")
+    st.metric("Estimated calories", f"{round(prediction[0], 2)} kcal")
+
+with top_right:
+    st.subheader("General Information")
+    st.write(f"Older than **{age_percent}%** of people")
+    st.write(f"Longer duration than **{duration_percent}%** of people")
+    st.write(f"Higher heart rate than **{heart_rate_percent}%** of people")
+    st.write(f"Higher body temperature than **{body_temp_percent}%** of people")
+
+st.subheader("Similar Results")
+if len(similar_data) > 0:
+    st.dataframe(
+        similar_data.sample(min(5, len(similar_data))),
+        width="stretch",
+        hide_index=True,
+        height=238,
+    )
+else:
+    st.info("No closely matching exercise records found.")
